@@ -37,8 +37,8 @@ cmake --build . -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
 
 ### Starting/Stopping Recording
 
-- **macOS Global Hotkey**: `Option+Space` to start/stop recording
-- **Ubuntu/Linux**: use the tray icon's `Start Recording` action or `kill -SIGUSR1 <PID>`
+- **Hotkey**: `Alt+R` starts/stops recording
+- **Ubuntu/Linux Wayland**: `Alt+R` works when the app is focused; system-wide global hotkeys depend on desktop support
 - **Signal**: `kill -SIGUSR1 <PID>` to trigger recording  
 - **Menu Bar**: System tray icon for microphone selection and controls
 
@@ -51,7 +51,7 @@ Control window visibility via **"Always Show Window"** checkbox in the system tr
 
 ### Recording Workflow
 
-1. Start recording via `Option+Space` on macOS, the tray menu on Ubuntu/Linux, or `kill -SIGUSR1 <PID>`
+1. Start recording via `Alt+R`, the tray menu, or `kill -SIGUSR1 <PID>`
 2. Press again to stop and transcribe
 3. Press `Esc` to cancel (only works while recording/transcribing)
 4. Transcribed text is copied to the clipboard automatically

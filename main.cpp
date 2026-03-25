@@ -255,8 +255,8 @@ int main(int argc, char *argv[])
     // Pause audio stream until recording starts
     recorder.pauseAudioStream();
     qInfo() << "Application ready. Window visible by default."
-            << "To trigger recording:\n```\nkill -SIGUSR1"
-            << QCoreApplication::applicationPid() << "\n```";
+            << "Use Alt+R, the tray menu, or SIGUSR1 for automation."
+            << "PID:" << QCoreApplication::applicationPid();
 
     // Install signal handlers for SIGINT, SIGTERM, and SIGUSR1
     std::signal(SIGINT, signalHandler);

@@ -14,6 +14,7 @@
 class QActionGroup;
 class AudioRecorder;
 class OpenAiTranscriptionService;
+class QShortcut;
 
 class MainWindow : public QMainWindow
 {
@@ -110,6 +111,8 @@ private:
     int            m_exitCode;  // Exit code to use when application terminates
     bool           m_isClosingPermanently;
     bool m_pressCtrlVAfterCopy{true};
+    QShortcut*     m_windowHotkeyShortcut;
+    QObject*       m_platformHotkeyManager;
     QSystemTrayIcon* m_trayIcon; // System tray icon / tray entry
     QMenu*          m_trayMenu;  // Context menu for tray icon
     QAction*        m_toggleRecordingAction; // Start/stop recording from tray
@@ -126,6 +129,8 @@ private:
     bool            m_processingTimerActive{false};
     QElapsedTimer   m_finalStatusTimer;
     bool            m_finalStatusTimerActive{false};
+    QElapsedTimer   m_hotkeyDebounceTimer;
+    bool            m_hotkeyDebounceActive{false};
     bool            m_uiStageMarked{false};
     UiState         m_currentUiState{UiState::Ready};
 };

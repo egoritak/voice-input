@@ -17,6 +17,8 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QProcessEnvironment>
+#include <QShortcut>
+#include <QSocketNotifier>
 #include <QScreen>
 #include <QEvent>
 #include <QTimer>
@@ -48,6 +50,119 @@ OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent, void*
 }
 #endif
 
+#if defined(Q_OS_LINUX) && defined(HAVE_X11_GLOBAL_HOTKEY)
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+
+namespace {
+
+class X11GlobalHotkeyManager : public QObject
+{
+public:
+    explicit X11GlobalHotkeyManager(MainWindow* window)
+        : QObject(window), m_window(window)
+    {
+    }
+
+    ~X11GlobalHotkeyManager() override
+    {
+        unregisterHotkey();
+    }
+
+    bool registerHotkey()
+    {
+        m_display = XOpenDisplay(nullptr);
+        if (!m_display) {
+            m_lastError = "could not open X11 display";
+            return false;
+        }
+
+        m_rootWindow = DefaultRootWindow(m_display);
+        m_keycode = XKeysymToKeycode(m_display, XK_r);
+        if (m_keycode == 0) {
+            m_lastError = "could not resolve X11 keycode for Alt+R";
+            unregisterHotkey();
+            return false;
+        }
+
+        static const unsigned int kModifierMasks[] = {
+            Mod1Mask,
+            Mod1Mask | LockMask,
+            Mod1Mask | Mod2Mask,
+            Mod1Mask | Mod2Mask | LockMask,
+        };
+
+        for (unsigned int modifiers : kModifierMasks) {
+            XGrabKey(m_display, m_keycode, modifiers, m_rootWindow, False, GrabModeAsync, GrabModeAsync);
+        }
+        XSync(m_display, False);
+
+        m_notifier = new QSocketNotifier(ConnectionNumber(m_display), QSocketNotifier::Read, this);
+        connect(m_notifier, &QSocketNotifier::activated, this, [this]() {
+            while (m_display && XPending(m_display) > 0) {
+                XEvent event;
+                XNextEvent(m_display, &event);
+                if (event.type != KeyPress) {
+                    continue;
+                }
+
+                if (event.xkey.keycode != m_keycode) {
+                    continue;
+                }
+
+                if ((event.xkey.state & Mod1Mask) == 0) {
+                    continue;
+                }
+
+                if (m_window) {
+                    QMetaObject::invokeMethod(m_window, "onGlobalHotkeyActivated", Qt::QueuedConnection);
+                }
+            }
+        });
+
+        return true;
+    }
+
+    QString lastError() const
+    {
+        return m_lastError;
+    }
+
+private:
+    void unregisterHotkey()
+    {
+        if (!m_display) {
+            return;
+        }
+
+        static const unsigned int kModifierMasks[] = {
+            Mod1Mask,
+            Mod1Mask | LockMask,
+            Mod1Mask | Mod2Mask,
+            Mod1Mask | Mod2Mask | LockMask,
+        };
+
+        for (unsigned int modifiers : kModifierMasks) {
+            XUngrabKey(m_display, m_keycode, modifiers, m_rootWindow);
+        }
+        XSync(m_display, False);
+        XCloseDisplay(m_display);
+        m_display = nullptr;
+        m_rootWindow = 0;
+        m_keycode = 0;
+    }
+
+    MainWindow* m_window = nullptr;
+    Display* m_display = nullptr;
+    Window m_rootWindow = 0;
+    int m_keycode = 0;
+    QSocketNotifier* m_notifier = nullptr;
+    QString m_lastError;
+};
+
+} // namespace
+#endif
+
 MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
     : QMainWindow(parent),
       m_recorder(recorder),
@@ -58,6 +173,8 @@ MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
       m_hasApiKey(false),
       m_exitCode(APP_EXIT_FAILURE_GENERAL), // Default to failure exit code until successful transcription
       m_isClosingPermanently(false),
+      m_windowHotkeyShortcut(nullptr),
+      m_platformHotkeyManager(nullptr),
       m_trayIcon(nullptr),
       m_trayMenu(nullptr),
       m_toggleRecordingAction(nullptr),
@@ -192,15 +309,16 @@ MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
         leftoverTranscriptionFile.remove();
         qDebug() << "Removed leftover transcription file:" << TRANSCRIPTION_OUTPUT_PATH;
     }
+
+    m_windowHotkeyShortcut = new QShortcut(QKeySequence(QStringLiteral("Alt+R")), this);
+    m_windowHotkeyShortcut->setContext(Qt::ApplicationShortcut);
+    m_windowHotkeyShortcut->setAutoRepeat(false);
+    connect(m_windowHotkeyShortcut, &QShortcut::activated, this, &MainWindow::onGlobalHotkeyActivated);
     
     // Always expose tray controls; global hotkey remains macOS-only.
     setupSystemTrayIcon();
 
-#ifdef __APPLE__
     setupGlobalHotkey();
-#else
-    qInfo() << "Global hotkey support is not available on this platform. Use the tray menu or SIGUSR1.";
-#endif
 }
 
 void MainWindow::updateUI()
@@ -969,13 +1087,12 @@ void MainWindow::setupGlobalHotkey()
     
     InstallApplicationEventHandler(&hotKeyHandler, 1, &eventType, NULL, NULL);
     
-    // Register Alt+Space (Option+Space) hotkey
+    // Register Alt+R (Option+R) hotkey
     EventHotKeyID hotKeyID;
     hotKeyID.signature = 'vrec'; // Voice recorder
     hotKeyID.id = 1;
     
-    // Option (Alt) key = 0x3A, Space = 0x31
-    OSStatus status = RegisterEventHotKey(0x31, // Space key
+    OSStatus status = RegisterEventHotKey(kVK_ANSI_R,
                                            optionKey, // Option (Alt) modifier
                                            hotKeyID,
                                            GetApplicationEventTarget(),
@@ -983,15 +1100,43 @@ void MainWindow::setupGlobalHotkey()
                                            &g_hotKeyRef);
     
     if (status == noErr) {
-        qInfo() << "Global hotkey registered: Option+Space";
+        qInfo() << "Global hotkey registered: Option+R";
     } else {
         qWarning() << "Failed to register global hotkey. Error:" << status;
     }
+#elif defined(Q_OS_LINUX) && defined(HAVE_X11_GLOBAL_HOTKEY)
+    const QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString sessionType = env.value("XDG_SESSION_TYPE").toLower();
+    if (sessionType == "wayland" || !env.value("WAYLAND_DISPLAY").isEmpty()) {
+        qInfo() << "Alt+R shortcut enabled while the app is focused."
+                << "Global Alt+R is unavailable in this Wayland session."
+                << "Use the tray or focused-window shortcut.";
+        return;
+    }
+
+    auto* manager = new X11GlobalHotkeyManager(this);
+    if (manager->registerHotkey()) {
+        m_platformHotkeyManager = manager;
+        qInfo() << "Global hotkey registered on X11: Alt+R";
+    } else {
+        qWarning() << "Failed to register X11 global hotkey Alt+R:" << manager->lastError();
+        manager->deleteLater();
+        qInfo() << "Alt+R shortcut is still available while the app is focused.";
+    }
+#else
+    qInfo() << "Alt+R shortcut enabled while the app is focused."
+            << "System-wide global hotkeys are unavailable on this platform.";
 #endif
 }
 
 void MainWindow::onGlobalHotkeyActivated()
 {
+    if (m_hotkeyDebounceActive && m_hotkeyDebounceTimer.elapsed() < 400) {
+        return;
+    }
+    m_hotkeyDebounceTimer.restart();
+    m_hotkeyDebounceActive = true;
+
     qInfo() << "Global hotkey activated - recording:" << (m_recorder && m_recorder->isRecording());
     
     if (!m_recorder) return;

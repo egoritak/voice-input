@@ -83,6 +83,18 @@ else()
     message(WARNING "LAME not found - MP3 conversion will be disabled and WAV uploads will be used instead")
 endif()
 
+if(UNIX AND NOT APPLE)
+    find_package(X11)
+    if(X11_FOUND)
+        target_include_directories(romans_voice_input PRIVATE "${X11_INCLUDE_DIR}")
+        target_compile_definitions(romans_voice_input PRIVATE HAVE_X11_GLOBAL_HOTKEY=1)
+        target_link_libraries(romans_voice_input PRIVATE "${X11_LIBRARIES}")
+        message(STATUS "X11 found - enabling Linux X11 global hotkey support")
+    else()
+        message(WARNING "X11 development files not found - Linux global hotkeys will be disabled")
+    endif()
+endif()
+
 if(APPLE)
     set_target_properties(romans_voice_input PROPERTIES
         MACOSX_BUNDLE TRUE
