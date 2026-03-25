@@ -112,6 +112,7 @@ private:
     bool           m_isClosingPermanently;
     bool m_pressCtrlVAfterCopy{true};
     QShortcut*     m_windowHotkeyShortcut;
+    QShortcut*     m_windowHotkeyShiftShortcut;
     QObject*       m_platformHotkeyManager;
     QSystemTrayIcon* m_trayIcon; // System tray icon / tray entry
     QMenu*          m_trayMenu;  // Context menu for tray icon

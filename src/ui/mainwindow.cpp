@@ -22,6 +22,7 @@
 #include <QScreen>
 #include <QEvent>
 #include <QTimer>
+#include <array>
 
 #include "core/audiorecorder.h"
 #include "core/openaitranscriptionservice.h"
@@ -56,6 +57,79 @@ OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent, void*
 
 namespace {
 
+constexpr std::array<unsigned int, 8> kX11HotkeyModifierMasks = {
+    Mod4Mask,
+    Mod4Mask | LockMask,
+    Mod4Mask | Mod2Mask,
+    Mod4Mask | Mod2Mask | LockMask,
+    Mod4Mask | ShiftMask,
+    Mod4Mask | ShiftMask | LockMask,
+    Mod4Mask | ShiftMask | Mod2Mask,
+    Mod4Mask | ShiftMask | Mod2Mask | LockMask,
+};
+
+struct X11GrabAttemptState
+{
+    bool failed = false;
+    int errorCode = 0;
+};
+
+X11GrabAttemptState* g_x11GrabAttemptState = nullptr;
+
+int x11GrabErrorHandler(Display*, XErrorEvent* event)
+{
+    if (g_x11GrabAttemptState && event) {
+        g_x11GrabAttemptState->failed = true;
+        if (g_x11GrabAttemptState->errorCode == 0) {
+            g_x11GrabAttemptState->errorCode = event->error_code;
+        }
+    }
+    return 0;
+}
+
+QString x11ErrorText(Display* display, int errorCode)
+{
+    if (!display || errorCode == 0) {
+        return QStringLiteral("unknown X11 error");
+    }
+
+    char buffer[256] = {};
+    XGetErrorText(display, errorCode, buffer, sizeof(buffer));
+    return QString::fromLocal8Bit(buffer);
+}
+
+bool tryGrabKey(Display* display, Window rootWindow, int keycode, unsigned int modifiers, QString* errorMessage)
+{
+    if (!display) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("X11 display is unavailable");
+        }
+        return false;
+    }
+
+    XSync(display, False);
+
+    X11GrabAttemptState attemptState;
+    X11GrabAttemptState* previousState = g_x11GrabAttemptState;
+    g_x11GrabAttemptState = &attemptState;
+    XErrorHandler previousHandler = XSetErrorHandler(&x11GrabErrorHandler);
+
+    XGrabKey(display, keycode, modifiers, rootWindow, False, GrabModeAsync, GrabModeAsync);
+    XSync(display, False);
+
+    XSetErrorHandler(previousHandler);
+    g_x11GrabAttemptState = previousState;
+
+    if (!attemptState.failed) {
+        return true;
+    }
+
+    if (errorMessage) {
+        *errorMessage = x11ErrorText(display, attemptState.errorCode);
+    }
+    return false;
+}
+
 class X11GlobalHotkeyManager : public QObject
 {
 public:
@@ -85,17 +159,30 @@ public:
             return false;
         }
 
-        static const unsigned int kModifierMasks[] = {
-            Mod4Mask,
-            Mod4Mask | LockMask,
-            Mod4Mask | Mod2Mask,
-            Mod4Mask | Mod2Mask | LockMask,
-        };
-
-        for (unsigned int modifiers : kModifierMasks) {
-            XGrabKey(m_display, m_keycode, modifiers, m_rootWindow, False, GrabModeAsync, GrabModeAsync);
+        QString grabError;
+        if (!tryGrabKey(m_display, m_rootWindow, m_keycode, Mod4Mask, &grabError)) {
+            m_lastError = QStringLiteral("could not grab Super+] on X11 (%1)")
+                              .arg(grabError.isEmpty() ? QStringLiteral("shortcut may already be in use") : grabError);
+            unregisterHotkey();
+            return false;
         }
-        XSync(m_display, False);
+
+        QStringList optionalFailures;
+        for (unsigned int modifiers : kX11HotkeyModifierMasks) {
+            if (modifiers == Mod4Mask) {
+                continue;
+            }
+
+            if (!tryGrabKey(m_display, m_rootWindow, m_keycode, modifiers, &grabError)) {
+                optionalFailures << QStringLiteral("0x%1 (%2)")
+                                        .arg(QString::number(modifiers, 16),
+                                             grabError.isEmpty() ? QStringLiteral("grab failed") : grabError);
+            }
+        }
+
+        if (!optionalFailures.isEmpty()) {
+            qWarning() << "Some X11 Super+] variants could not be registered:" << optionalFailures.join(", ");
+        }
 
         m_notifier = new QSocketNotifier(ConnectionNumber(m_display), QSocketNotifier::Read, this);
         connect(m_notifier, &QSocketNotifier::activated, this, [this]() {
@@ -135,14 +222,12 @@ private:
             return;
         }
 
-        static const unsigned int kModifierMasks[] = {
-            Mod1Mask,
-            Mod1Mask | LockMask,
-            Mod1Mask | Mod2Mask,
-            Mod1Mask | Mod2Mask | LockMask,
-        };
+        if (m_notifier) {
+            delete m_notifier;
+            m_notifier = nullptr;
+        }
 
-        for (unsigned int modifiers : kModifierMasks) {
+        for (unsigned int modifiers : kX11HotkeyModifierMasks) {
             XUngrabKey(m_display, m_keycode, modifiers, m_rootWindow);
         }
         XSync(m_display, False);
@@ -174,6 +259,7 @@ MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
       m_exitCode(APP_EXIT_FAILURE_GENERAL), // Default to failure exit code until successful transcription
       m_isClosingPermanently(false),
       m_windowHotkeyShortcut(nullptr),
+      m_windowHotkeyShiftShortcut(nullptr),
       m_platformHotkeyManager(nullptr),
       m_trayIcon(nullptr),
       m_trayMenu(nullptr),
@@ -313,11 +399,20 @@ MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
 #ifdef __APPLE__
     m_windowHotkeyShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+]")), this);
 #else
-    m_windowHotkeyShortcut = new QShortcut(QKeySequence(QStringLiteral("Meta+]")), this);
+    // Qt exposes the Super key through the Meta modifier in shortcut sequences.
+    m_windowHotkeyShortcut = new QShortcut(QKeySequence(Qt::META | Qt::Key_BracketRight), this);
+    m_windowHotkeyShiftShortcut = new QShortcut(QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_BracketRight), this);
 #endif
-    m_windowHotkeyShortcut->setContext(Qt::ApplicationShortcut);
-    m_windowHotkeyShortcut->setAutoRepeat(false);
-    connect(m_windowHotkeyShortcut, &QShortcut::activated, this, &MainWindow::onGlobalHotkeyActivated);
+    auto configureHotkeyShortcut = [this](QShortcut* shortcut) {
+        if (!shortcut) {
+            return;
+        }
+        shortcut->setContext(Qt::ApplicationShortcut);
+        shortcut->setAutoRepeat(false);
+        connect(shortcut, &QShortcut::activated, this, &MainWindow::onGlobalHotkeyActivated);
+    };
+    configureHotkeyShortcut(m_windowHotkeyShortcut);
+    configureHotkeyShortcut(m_windowHotkeyShiftShortcut);
     
     // Always expose tray controls even if the platform cannot register a global hotkey.
     setupSystemTrayIcon();
