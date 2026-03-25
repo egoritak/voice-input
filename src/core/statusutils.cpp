@@ -40,6 +40,21 @@ bool runDetachedPasteHelper(const QString& program, const QStringList& arguments
     return QProcess::startDetached(program, arguments);
 }
 
+QString linuxPasteShortcut(bool selectionSupported)
+{
+    const QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString overrideShortcut = env.value(LINUX_PASTE_SHORTCUT_ENV_VARIABLE).trimmed();
+    if (!overrideShortcut.isEmpty()) {
+        return overrideShortcut;
+    }
+
+    if (selectionSupported) {
+        return QStringLiteral("shift+Insert");
+    }
+
+    return QStringLiteral("ctrl+shift+v");
+}
+
 } // namespace
 
 bool setFileStatus(const QString& status, const QString& errorMessage)
@@ -74,9 +89,11 @@ void copyTranscriptionToClipboard(bool andPressCtrlV) {
         return;
     }
 
+    bool selectionSupported = false;
     if (QClipboard* clipboard = QGuiApplication::clipboard()) {
         clipboard->setText(transcriptionText, QClipboard::Clipboard);
-        if (clipboard->supportsSelection()) {
+        selectionSupported = clipboard->supportsSelection();
+        if (selectionSupported) {
             clipboard->setText(transcriptionText, QClipboard::Selection);
         }
     } else {
@@ -124,15 +141,18 @@ void copyTranscriptionToClipboard(bool andPressCtrlV) {
         
         qDebug() << "⌘V simulated";
 #elif defined(__linux__)
-        if (runDetachedPasteHelper("xdotool", {"key", "--clearmodifiers", "ctrl+v"})) {
-            qDebug() << "Ctrl+V simulated with xdotool";
+        const QString pasteShortcut = linuxPasteShortcut(selectionSupported);
+        if (runDetachedPasteHelper("xdotool", {"key", "--clearmodifiers", pasteShortcut})) {
+            qDebug() << "Auto-paste simulated with xdotool using" << pasteShortcut;
             return;
         }
 
         const QString sessionType = QProcessEnvironment::systemEnvironment().value("XDG_SESSION_TYPE").toLower();
         qWarning() << "Auto-paste is unavailable on this Linux session."
                    << "Clipboard copy succeeded."
-                   << "Install xdotool for X11 if you need simulated Ctrl+V."
+                   << "Install xdotool for X11 if you need simulated auto-paste."
+                   << "Default shortcut:" << pasteShortcut
+                   << "Override with" << QStringLiteral("%1=<xdotool key sequence>").arg(LINUX_PASTE_SHORTCUT_ENV_VARIABLE)
                    << "Session type:" << (sessionType.isEmpty() ? QStringLiteral("unknown") : sessionType);
 #else
         qWarning() << "Auto-paste is not implemented on this platform. Clipboard copy succeeded.";

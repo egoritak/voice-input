@@ -6,6 +6,7 @@ constexpr auto OUTPUT_FILE_PATH_WAV = "/tmp/voice_input_recording.wav";
 constexpr auto TRANSCRIPTION_OUTPUT_PATH = "/tmp/voice_input_transcription.txt";
 constexpr auto LOCK_FILE_PATH = "/tmp/voice_input_lock.pid";
 constexpr auto STATUS_FILE_PATH = "/tmp/voice_input_status.txt";
+constexpr auto LINUX_PASTE_SHORTCUT_ENV_VARIABLE = "VOICE_INPUT_LINUX_PASTE_SHORTCUT";
 
 // API key environment variable name. Use OPENAI_API_KEY or GROQ_API_KEY
 constexpr auto API_KEY_ENV_VARIABLE = "GROQ_API_KEY";

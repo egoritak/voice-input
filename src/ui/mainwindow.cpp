@@ -78,18 +78,18 @@ public:
         }
 
         m_rootWindow = DefaultRootWindow(m_display);
-        m_keycode = XKeysymToKeycode(m_display, XK_r);
+        m_keycode = XKeysymToKeycode(m_display, XK_bracketright);
         if (m_keycode == 0) {
-            m_lastError = "could not resolve X11 keycode for Alt+R";
+            m_lastError = "could not resolve X11 keycode for Super+]";
             unregisterHotkey();
             return false;
         }
 
         static const unsigned int kModifierMasks[] = {
-            Mod1Mask,
-            Mod1Mask | LockMask,
-            Mod1Mask | Mod2Mask,
-            Mod1Mask | Mod2Mask | LockMask,
+            Mod4Mask,
+            Mod4Mask | LockMask,
+            Mod4Mask | Mod2Mask,
+            Mod4Mask | Mod2Mask | LockMask,
         };
 
         for (unsigned int modifiers : kModifierMasks) {
@@ -110,7 +110,7 @@ public:
                     continue;
                 }
 
-                if ((event.xkey.state & Mod1Mask) == 0) {
+                if ((event.xkey.state & Mod4Mask) == 0) {
                     continue;
                 }
 
@@ -310,12 +310,16 @@ MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
         qDebug() << "Removed leftover transcription file:" << TRANSCRIPTION_OUTPUT_PATH;
     }
 
-    m_windowHotkeyShortcut = new QShortcut(QKeySequence(QStringLiteral("Alt+R")), this);
+#ifdef __APPLE__
+    m_windowHotkeyShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+]")), this);
+#else
+    m_windowHotkeyShortcut = new QShortcut(QKeySequence(QStringLiteral("Meta+]")), this);
+#endif
     m_windowHotkeyShortcut->setContext(Qt::ApplicationShortcut);
     m_windowHotkeyShortcut->setAutoRepeat(false);
     connect(m_windowHotkeyShortcut, &QShortcut::activated, this, &MainWindow::onGlobalHotkeyActivated);
     
-    // Always expose tray controls; global hotkey remains macOS-only.
+    // Always expose tray controls even if the platform cannot register a global hotkey.
     setupSystemTrayIcon();
 
     setupGlobalHotkey();
@@ -847,14 +851,31 @@ void MainWindow::onTranscriptionCompleted(const QString& transcribedText)
         tracker->reset();
     }
 
+    const bool shouldRestoreWindowAfterPaste = m_pressCtrlVAfterCopy && m_alwaysShowWindow && isVisible();
+
     // Hide window immediately after successful transcription
     hideAndReset();
 
-    // Wait for the window to fully hide so focus returns to the previous app,
-    // then copy and auto-paste the transcription.
-    constexpr int kPasteDelayMs = 50;
-    QTimer::singleShot(kPasteDelayMs, this, [this]() {
+    // If auto-paste is enabled and the window is configured to stay visible,
+    // temporarily hide it so the previously focused app can receive Ctrl+V.
+    if (shouldRestoreWindowAfterPaste) {
+        hide();
+    }
+
+    // Wait for focus to settle back to the previous app, then copy and auto-paste
+    // the transcription. Restore the window afterwards if the user wants it visible.
+    constexpr int kPasteDelayMs = 150;
+    constexpr int kRestoreWindowDelayMs = 150;
+    QTimer::singleShot(kPasteDelayMs, this, [this, shouldRestoreWindowAfterPaste]() {
         copyTranscriptionToClipboard(m_pressCtrlVAfterCopy);
+
+        if (shouldRestoreWindowAfterPaste) {
+            QTimer::singleShot(kRestoreWindowDelayMs, this, [this]() {
+                if (m_alwaysShowWindow && !isVisible()) {
+                    show();
+                }
+            });
+        }
     });
 }
 
@@ -1087,20 +1108,20 @@ void MainWindow::setupGlobalHotkey()
     
     InstallApplicationEventHandler(&hotKeyHandler, 1, &eventType, NULL, NULL);
     
-    // Register Alt+R (Option+R) hotkey
+    // Register Command+] hotkey
     EventHotKeyID hotKeyID;
     hotKeyID.signature = 'vrec'; // Voice recorder
     hotKeyID.id = 1;
     
-    OSStatus status = RegisterEventHotKey(kVK_ANSI_R,
-                                           optionKey, // Option (Alt) modifier
+    OSStatus status = RegisterEventHotKey(kVK_ANSI_RightBracket,
+                                           cmdKey,
                                            hotKeyID,
                                            GetApplicationEventTarget(),
                                            0,
                                            &g_hotKeyRef);
     
     if (status == noErr) {
-        qInfo() << "Global hotkey registered: Option+R";
+        qInfo() << "Global hotkey registered: Command+]";
     } else {
         qWarning() << "Failed to register global hotkey. Error:" << status;
     }
@@ -1108,8 +1129,8 @@ void MainWindow::setupGlobalHotkey()
     const QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     const QString sessionType = env.value("XDG_SESSION_TYPE").toLower();
     if (sessionType == "wayland" || !env.value("WAYLAND_DISPLAY").isEmpty()) {
-        qInfo() << "Alt+R shortcut enabled while the app is focused."
-                << "Global Alt+R is unavailable in this Wayland session."
+        qInfo() << "Super+] shortcut enabled while the app is focused."
+                << "Global Super+] is unavailable in this Wayland session."
                 << "Use the tray or focused-window shortcut.";
         return;
     }
@@ -1117,14 +1138,14 @@ void MainWindow::setupGlobalHotkey()
     auto* manager = new X11GlobalHotkeyManager(this);
     if (manager->registerHotkey()) {
         m_platformHotkeyManager = manager;
-        qInfo() << "Global hotkey registered on X11: Alt+R";
+        qInfo() << "Global hotkey registered on X11: Super+]";
     } else {
-        qWarning() << "Failed to register X11 global hotkey Alt+R:" << manager->lastError();
+        qWarning() << "Failed to register X11 global hotkey Super+]:" << manager->lastError();
         manager->deleteLater();
-        qInfo() << "Alt+R shortcut is still available while the app is focused.";
+        qInfo() << "Super+] shortcut is still available while the app is focused.";
     }
 #else
-    qInfo() << "Alt+R shortcut enabled while the app is focused."
+    qInfo() << "Super+] shortcut enabled while the app is focused."
             << "System-wide global hotkeys are unavailable on this platform.";
 #endif
 }
