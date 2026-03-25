@@ -74,7 +74,7 @@ static void signalHandler(int sig)
             qInfo() << "SIGUSR1 received - starting recording";
             
             // Clean up any previous files just before starting new recording
-            for (const auto& f : QStringList{OUTPUT_FILE_PATH, TRANSCRIPTION_OUTPUT_PATH}) {
+            for (const auto& f : QStringList{OUTPUT_FILE_PATH, OUTPUT_FILE_PATH_WAV, TRANSCRIPTION_OUTPUT_PATH}) {
                 QFile file(f);
                 if (file.exists() && file.remove()) {
                     qDebug() << "Removed previous file:" << f;
@@ -277,4 +277,3 @@ int main(int argc, char *argv[])
     
     return finalExitCode;
 }
-

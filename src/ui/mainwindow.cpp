@@ -16,6 +16,7 @@
 #include <QPainter>
 #include <QAction>
 #include <QActionGroup>
+#include <QProcessEnvironment>
 #include <QScreen>
 #include <QEvent>
 #include <QTimer>
@@ -59,6 +60,7 @@ MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
       m_isClosingPermanently(false),
       m_trayIcon(nullptr),
       m_trayMenu(nullptr),
+      m_toggleRecordingAction(nullptr),
       m_finishRecordingAction(nullptr),
       m_cancelRecordingAction(nullptr),
       m_showWindowAction(nullptr),
@@ -191,10 +193,13 @@ MainWindow::MainWindow(AudioRecorder* recorder, QWidget* parent)
         qDebug() << "Removed leftover transcription file:" << TRANSCRIPTION_OUTPUT_PATH;
     }
     
-    // Setup global hotkey (macOS only)
+    // Always expose tray controls; global hotkey remains macOS-only.
+    setupSystemTrayIcon();
+
 #ifdef __APPLE__
     setupGlobalHotkey();
-    setupSystemTrayIcon();
+#else
+    qInfo() << "Global hotkey support is not available on this platform. Use the tray menu or SIGUSR1.";
 #endif
 }
 
@@ -731,7 +736,7 @@ void MainWindow::onTranscriptionCompleted(const QString& transcribedText)
     // then copy and auto-paste the transcription.
     constexpr int kPasteDelayMs = 50;
     QTimer::singleShot(kPasteDelayMs, this, [this]() {
-        copyTranscriptionToClipboard(true);
+        copyTranscriptionToClipboard(m_pressCtrlVAfterCopy);
     });
 }
 
@@ -999,18 +1004,7 @@ void MainWindow::onGlobalHotkeyActivated()
     } else {
         // Start recording
         qInfo() << "Global hotkey activated - starting recording";
-        
-        // Clean up any previous files
-        for (const auto& f : QStringList{OUTPUT_FILE_PATH, TRANSCRIPTION_OUTPUT_PATH}) {
-            QFile file(f);
-            if (file.exists() && file.remove()) {
-                qDebug() << "Removed previous file:" << f;
-            }
-        }
-        
-        // Start recording
-        m_recorder->startRecording();
-        setFileStatus(STATUS_BUSY);
+        startRecordingSession();
     }
 }
 
@@ -1027,6 +1021,26 @@ void MainWindow::setupSystemTrayIcon()
     
     // Create context menu
     m_trayMenu = new QMenu(this);
+
+    m_toggleRecordingAction = new QAction("Start Recording", this);
+    connect(m_toggleRecordingAction, &QAction::triggered, this, [this]() {
+        if (!m_recorder) {
+            return;
+        }
+
+        if (m_recorder->isRecording()) {
+            m_recorder->stopRecording();
+            return;
+        }
+
+        if (m_transcriptionService && m_transcriptionService->isTranscribing()) {
+            qInfo() << "Tray start request ignored while transcription is still running";
+            return;
+        }
+
+        startRecordingSession();
+    });
+    m_trayMenu->addAction(m_toggleRecordingAction);
     
     // Finish Recording action - stops recording and saves (like Enter/Space)
     QAction* finishRecordingAction = new QAction("Finish Recording", this);
@@ -1044,64 +1058,7 @@ void MainWindow::setupSystemTrayIcon()
     QAction* cancelRecordingAction = new QAction("Cancel Recording", this);
     cancelRecordingAction->setEnabled(false); // Enabled only when recording
     connect(cancelRecordingAction, &QAction::triggered, this, [this]() {
-        if (m_recorder && m_recorder->isRecording()) {
-            // Set exit code for cancellation
-            // No show/hide manipulation
-            m_exitCode = APP_EXIT_FAILURE_CANCELED;
-            
-            // Cancel recording (will skip MP3 conversion)
-            m_recorder->cancelRecording();
-            
-            // Cancel transcription if in progress
-            if (m_transcriptionService && m_transcriptionService->isTranscribing()) {
-                m_transcriptionService->cancelTranscription();
-            }
-
-            // Remove both WAV and MP3 files (if they exist)
-            QFile wavFile(OUTPUT_FILE_PATH_WAV);
-            if (wavFile.exists()) {
-                wavFile.remove();
-                qInfo() << "WAV file removed:" << OUTPUT_FILE_PATH_WAV;
-            }
-            
-            QFile mp3File(OUTPUT_FILE_PATH);
-            if (mp3File.exists()) {
-                mp3File.remove();
-                qInfo() << "MP3 file removed:" << OUTPUT_FILE_PATH;
-            }
-            
-            // Create empty transcription file instead of removing it
-            QFile transcriptionFile(TRANSCRIPTION_OUTPUT_PATH);
-            if (transcriptionFile.exists()) {
-                transcriptionFile.remove();
-            }
-            if (transcriptionFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                transcriptionFile.close();
-                qInfo() << "Transcription file emptied:" << TRANSCRIPTION_OUTPUT_PATH;
-            }
-            
-            // Set status to ready
-            setFileStatus(STATUS_READY);
-            
-            // Update UI
-            m_statusLabel->setText("Recording canceled.");
-            m_statusLabel->setStyleSheet(STYLE_STATUS_ERROR);
-            
-            // Reset transcription label
-            m_transcriptionLabel->setStyleSheet(STYLE_TRANSCRIPTION_NEUTRAL);
-            m_transcriptionLabel->setText("Ready for transcription");
-            m_transcribeButton->setVisible(false);
-            
-            // Pause the audio stream
-            if (m_recorder) {
-                m_recorder->pauseAudioStream();
-            }
-            
-            // Update tray icon to grey (ready state)
-            updateTrayIcon();
-            
-            // No hide - window visibility controlled by user preference
-        }
+        cancelCurrentOperation();
     });
     m_trayMenu->addAction(cancelRecordingAction);
     
@@ -1276,7 +1233,7 @@ void MainWindow::updateTrayIcon()
     
     // Check if we have a recording file but transcription hasn't started yet
     // This handles the gap between recording stop and transcription start
-    bool hasRecordingFile = QFile::exists(OUTPUT_FILE_PATH);
+    bool hasRecordingFile = QFile::exists(OUTPUT_FILE_PATH) || QFile::exists(OUTPUT_FILE_PATH_WAV);
     bool isPostRecordingPreTranscription = hasRecordingFile && !isRecording && !isTranscribing && isBusy;
     
     if (hasError) {
@@ -1311,6 +1268,10 @@ void MainWindow::updateTrayIcon()
     m_trayIcon->setToolTip(tooltip);
     
     // Update finish and cancel recording actions state
+    if (m_toggleRecordingAction) {
+        m_toggleRecordingAction->setText(isRecording ? "Stop Recording" : "Start Recording");
+        m_toggleRecordingAction->setEnabled(!isTranscribing);
+    }
     if (m_finishRecordingAction) {
         m_finishRecordingAction->setEnabled(isRecording);
     }
@@ -1346,6 +1307,89 @@ QIcon MainWindow::createTrayIcon(const QString& color)
     painter.drawLine(16, 36, 28, 36);
     
     return QIcon(pixmap);
+}
+
+void MainWindow::startRecordingSession()
+{
+    if (!m_recorder) {
+        return;
+    }
+
+    for (const auto& f : QStringList{OUTPUT_FILE_PATH, OUTPUT_FILE_PATH_WAV, TRANSCRIPTION_OUTPUT_PATH}) {
+        QFile file(f);
+        if (file.exists() && file.remove()) {
+            qDebug() << "Removed previous file:" << f;
+        }
+    }
+
+    if (m_alwaysShowWindow && !isVisible()) {
+        show();
+    }
+
+    if (m_recorder->startRecording()) {
+        setFileStatus(STATUS_BUSY);
+    } else {
+        setWindowState(UiState::Error);
+        m_statusLabel->setText("Failed to start recording");
+        m_statusLabel->setStyleSheet(STYLE_STATUS_ERROR);
+        updateTrayIcon();
+    }
+}
+
+void MainWindow::cancelCurrentOperation()
+{
+    if (!m_recorder) {
+        return;
+    }
+
+    const bool isRecording = m_recorder->isRecording();
+    const bool isTranscribing = m_transcriptionService && m_transcriptionService->isTranscribing();
+    if (!isRecording && !isTranscribing) {
+        return;
+    }
+
+    m_exitCode = APP_EXIT_FAILURE_CANCELED;
+
+    if (isRecording) {
+        m_recorder->cancelRecording();
+    }
+
+    if (isTranscribing) {
+        m_transcriptionService->cancelTranscription();
+    }
+
+    QFile wavFile(OUTPUT_FILE_PATH_WAV);
+    if (wavFile.exists()) {
+        wavFile.remove();
+        qInfo() << "WAV file removed:" << OUTPUT_FILE_PATH_WAV;
+    }
+
+    QFile mp3File(OUTPUT_FILE_PATH);
+    if (mp3File.exists()) {
+        mp3File.remove();
+        qInfo() << "MP3 file removed:" << OUTPUT_FILE_PATH;
+    }
+
+    QFile transcriptionFile(TRANSCRIPTION_OUTPUT_PATH);
+    if (transcriptionFile.exists()) {
+        transcriptionFile.remove();
+    }
+    if (transcriptionFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        transcriptionFile.close();
+        qInfo() << "Transcription file emptied:" << TRANSCRIPTION_OUTPUT_PATH;
+    }
+
+    setFileStatus(STATUS_READY);
+    setWindowState(UiState::Ready);
+
+    m_statusLabel->setText("Recording canceled.");
+    m_statusLabel->setStyleSheet(STYLE_STATUS_ERROR);
+    m_transcriptionLabel->setStyleSheet(STYLE_TRANSCRIPTION_NEUTRAL);
+    m_transcriptionLabel->setText("Ready for transcription");
+    m_transcribeButton->setVisible(false);
+
+    m_recorder->pauseAudioStream();
+    updateTrayIcon();
 }
 
 void MainWindow::applyWindowBackground(const QColor& color)

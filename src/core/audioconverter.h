@@ -6,9 +6,8 @@
 
 class QFile;
 
-// LAME is optional on macOS
-// Only include if LAME_INCLUDE_DIR is defined (set by CMake if found)
-#ifdef LAME_INCLUDE_DIR
+// LAME is optional. CMake defines HAVE_LAME when the encoder is available.
+#ifdef HAVE_LAME
 #include <lame/lame.h>
 #endif
 
@@ -38,7 +37,7 @@ signals:
     void conversionFailed(const QString& errorMessage);
 
 private:
-#ifdef LAME_INCLUDE_DIR
+#ifdef HAVE_LAME
     // Initialize LAME encoder
     bool initializeLame(int sampleRate, int numChannels, int bitrate);
     
@@ -60,4 +59,3 @@ private:
 };
 
 #endif // AUDIOCONVERTER_H
-

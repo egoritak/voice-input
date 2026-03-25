@@ -80,10 +80,12 @@ private:
     void setupTranscriptionUI();
     void resetUIForNextRecording(); // Resets UI only without removing files
     void setupGlobalHotkey(); // Setup global hotkey for recording
-    void setupSystemTrayIcon(); // Setup system tray icon for macOS menu bar
+    void setupSystemTrayIcon(); // Setup system tray icon / tray menu controls
     void updateTrayIcon(); // Update tray icon based on current state
     QIcon createTrayIcon(const QString& color); // Create programmatic icon with color
     void handleMicrophoneSelection(int deviceId);
+    void startRecordingSession();
+    void cancelCurrentOperation();
     void applyWindowBackground(const QColor& color);
     enum class UiState {
         Ready,
@@ -108,8 +110,9 @@ private:
     int            m_exitCode;  // Exit code to use when application terminates
     bool           m_isClosingPermanently;
     bool m_pressCtrlVAfterCopy{true};
-    QSystemTrayIcon* m_trayIcon; // System tray icon for macOS menu bar
+    QSystemTrayIcon* m_trayIcon; // System tray icon / tray entry
     QMenu*          m_trayMenu;  // Context menu for tray icon
+    QAction*        m_toggleRecordingAction; // Start/stop recording from tray
     QAction*        m_finishRecordingAction; // Action to finish recording from tray menu
     QAction*        m_cancelRecordingAction; // Action to cancel recording from tray menu
     QAction*        m_showWindowAction; // Action to toggle window visibility from tray menu

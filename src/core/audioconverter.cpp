@@ -7,13 +7,13 @@
 #include <cmath>
 #include "config/config.h"
 
-#ifdef LAME_INCLUDE_DIR
+#ifdef HAVE_LAME
 #include <cstring>
 #endif
 
 AudioConverter::AudioConverter(QObject* parent)
     : QObject(parent)
-#ifdef LAME_INCLUDE_DIR
+#ifdef HAVE_LAME
     , m_lameGlobal(nullptr)
     , m_lameInitialized(false)
 #endif
@@ -22,14 +22,14 @@ AudioConverter::AudioConverter(QObject* parent)
 
 AudioConverter::~AudioConverter()
 {
-#ifdef LAME_INCLUDE_DIR
+#ifdef HAVE_LAME
     finalizeLame();
 #endif
 }
 
 bool AudioConverter::isLameAvailable() const
 {
-#ifdef LAME_INCLUDE_DIR
+#ifdef HAVE_LAME
     return true;
 #else
     return false;
@@ -40,7 +40,7 @@ bool AudioConverter::convertWavToMp3(const QString& wavFilePath, const QString& 
 {
     emit conversionStarted();
 
-#ifdef LAME_INCLUDE_DIR
+#ifdef HAVE_LAME
     QElapsedTimer timer;
     timer.start();
     if (conversionTimeMs) {
@@ -229,7 +229,7 @@ bool AudioConverter::convertWavToMp3(const QString& wavFilePath, const QString& 
 #endif
 }
 
-#ifdef LAME_INCLUDE_DIR
+#ifdef HAVE_LAME
 bool AudioConverter::parseWavHeader(QFile& wavFile, WavInfo& info)
 {
     // Read WAV header
@@ -293,4 +293,3 @@ void AudioConverter::finalizeLame()
     }
 }
 #endif
-

@@ -1,12 +1,46 @@
 #include "statusutils.h"
 #include "config/config.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QFile>
-#include <QTextStream>
 #include <QDebug>
 #include <QProcess>
+#include <QProcessEnvironment>
+#include <QStandardPaths>
+#include <QTextStream>
+
+#ifdef __APPLE__
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
+#endif
+
+namespace {
+
+QString readTranscriptionText()
+{
+    QFile transcriptionFile(TRANSCRIPTION_OUTPUT_PATH);
+    if (!transcriptionFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        qWarning() << "Failed to open transcription file for clipboard copy:" << TRANSCRIPTION_OUTPUT_PATH;
+        return {};
+    }
+
+    QString text = QString::fromUtf8(transcriptionFile.readAll());
+    text.replace('\n', ' ');
+    text.replace('\r', ' ');
+    return text.trimmed();
+}
+
+bool runDetachedPasteHelper(const QString& program, const QStringList& arguments)
+{
+    if (QStandardPaths::findExecutable(program).isEmpty()) {
+        return false;
+    }
+
+    return QProcess::startDetached(program, arguments);
+}
+
+} // namespace
 
 bool setFileStatus(const QString& status, const QString& errorMessage)
 {
@@ -30,23 +64,30 @@ bool setFileStatus(const QString& status, const QString& errorMessage)
 }
 
 void notifyI3Blocks() {
-    // Not applicable on macOS
+    // Optional integration point for local status bars.
 }
 
 void copyTranscriptionToClipboard(bool andPressCtrlV) {
-    // Use pbcopy for clipboard
-    QString command = QString("tr -d '\\n' < %1 | pbcopy").arg(TRANSCRIPTION_OUTPUT_PATH);
-    int exitCode = QProcess::execute("/bin/sh", {"-c", command});
-    
-    if (exitCode != 0) {
-        qWarning() << "Failed to copy transcription to clipboard. Exit code:" << exitCode;
+    const QString transcriptionText = readTranscriptionText();
+    if (transcriptionText.isEmpty()) {
+        qWarning() << "No transcription text available for clipboard copy";
         return;
     }
-    
+
+    if (QClipboard* clipboard = QGuiApplication::clipboard()) {
+        clipboard->setText(transcriptionText, QClipboard::Clipboard);
+        if (clipboard->supportsSelection()) {
+            clipboard->setText(transcriptionText, QClipboard::Selection);
+        }
+    } else {
+        qWarning() << "Clipboard is not available in this session";
+        return;
+    }
+
     qDebug() << "Transcription copied to clipboard";
-    
-    // Simulate ⌘V if requested
+
     if (andPressCtrlV) {
+#ifdef __APPLE__
         // Check Accessibility permission
         bool trusted = AXIsProcessTrusted();
         if (!trusted) {
@@ -82,6 +123,19 @@ void copyTranscriptionToClipboard(bool andPressCtrlV) {
         CFRelease(cmdUp);
         
         qDebug() << "⌘V simulated";
+#elif defined(__linux__)
+        if (runDetachedPasteHelper("xdotool", {"key", "--clearmodifiers", "ctrl+v"})) {
+            qDebug() << "Ctrl+V simulated with xdotool";
+            return;
+        }
+
+        const QString sessionType = QProcessEnvironment::systemEnvironment().value("XDG_SESSION_TYPE").toLower();
+        qWarning() << "Auto-paste is unavailable on this Linux session."
+                   << "Clipboard copy succeeded."
+                   << "Install xdotool for X11 if you need simulated Ctrl+V."
+                   << "Session type:" << (sessionType.isEmpty() ? QStringLiteral("unknown") : sessionType);
+#else
+        qWarning() << "Auto-paste is not implemented on this platform. Clipboard copy succeeded.";
+#endif
     }
 }
-

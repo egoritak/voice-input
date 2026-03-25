@@ -1,53 +1,51 @@
-cmake_minimum_required(VERSION 3.5)
-project(AudioRecorder)
+cmake_minimum_required(VERSION 3.16)
+project(AudioRecorder LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
-
-# macOS configuration
-# Try common Homebrew locations for Qt6
-if(EXISTS "/opt/homebrew/opt/qt@6")
-    set(CMAKE_PREFIX_PATH "${CMAKE_PREFIX_PATH};/opt/homebrew/opt/qt@6")
-elseif(EXISTS "/usr/local/opt/qt@6")
-    set(CMAKE_PREFIX_PATH "${CMAKE_PREFIX_PATH};/usr/local/opt/qt@6")
-endif()
-
-# Find Qt6
-find_package(Qt6 COMPONENTS Core Gui Widgets Network Concurrent REQUIRED)
-
-# Find PortAudio (Homebrew)
-find_path(PORTAUDIO_INCLUDE_DIR portaudio.h PATHS /opt/homebrew/include /usr/local/include)
-find_library(PORTAUDIO_LIBRARY portaudio PATHS /opt/homebrew/lib /usr/local/lib)
-
-if(NOT PORTAUDIO_INCLUDE_DIR OR NOT PORTAUDIO_LIBRARY)
-    message(FATAL_ERROR "PortAudio library not found. Please install: brew install portaudio")
-endif()
-
-# LAME is optional on macOS (we'll use WAV instead)
-find_path(LAME_INCLUDE_DIR lame/lame.h PATHS /opt/homebrew/include /usr/local/include)
-find_library(LAME_LIBRARY mp3lame PATHS /opt/homebrew/lib /usr/local/lib)
-
-# Include directories
-include_directories(
-    ${PORTAUDIO_INCLUDE_DIR}
-    src
-    src/config
-)
-
-# Only add LAME include if found
-if(LAME_INCLUDE_DIR)
-    include_directories(${LAME_INCLUDE_DIR})
-    add_definitions(-DLAME_INCLUDE_DIR)
-    message(STATUS "LAME found: ${LAME_INCLUDE_DIR}, ${LAME_LIBRARY}")
-else()
-    message(WARNING "LAME not found - MP3 conversion will be disabled")
-endif()
-
-# Set automatic MOC, UIC, and RCC
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_AUTORCC ON)
 
-# Source files
+if(APPLE)
+    foreach(qt_prefix "/opt/homebrew/opt/qt@6" "/usr/local/opt/qt@6")
+        if(EXISTS "${qt_prefix}")
+            list(APPEND CMAKE_PREFIX_PATH "${qt_prefix}")
+        endif()
+    endforeach()
+endif()
+
+find_package(QT NAMES Qt6 Qt5 COMPONENTS Core Gui Widgets Network Concurrent REQUIRED)
+find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Core Gui Widgets Network Concurrent REQUIRED)
+
+set(HOMEBREW_INCLUDE_HINTS /opt/homebrew/include /usr/local/include)
+set(HOMEBREW_LIBRARY_HINTS /opt/homebrew/lib /usr/local/lib)
+
+find_path(PORTAUDIO_INCLUDE_DIR
+    NAMES portaudio.h
+    HINTS ${HOMEBREW_INCLUDE_HINTS}
+)
+find_library(PORTAUDIO_LIBRARY
+    NAMES portaudio
+    HINTS ${HOMEBREW_LIBRARY_HINTS}
+)
+
+if(NOT PORTAUDIO_INCLUDE_DIR OR NOT PORTAUDIO_LIBRARY)
+    message(FATAL_ERROR
+        "PortAudio library not found. Install it with `sudo apt-get install portaudio19-dev` on Ubuntu "
+        "or `brew install portaudio` on macOS."
+    )
+endif()
+
+find_path(LAME_INCLUDE_DIR
+    NAMES lame/lame.h
+    HINTS ${HOMEBREW_INCLUDE_HINTS}
+)
+find_library(LAME_LIBRARY
+    NAMES mp3lame
+    HINTS ${HOMEBREW_LIBRARY_HINTS}
+)
+
 set(SOURCES
     main.cpp
     src/core/audiorecorder.cpp
@@ -61,29 +59,39 @@ set(SOURCES
 
 add_executable(romans_voice_input ${SOURCES})
 
-target_link_libraries(romans_voice_input
-    Qt6::Core
-    Qt6::Gui
-    Qt6::Widgets
-    Qt6::Network
-    Qt6::Concurrent
-    ${PORTAUDIO_LIBRARY}
+target_include_directories(romans_voice_input PRIVATE
+    "${PORTAUDIO_INCLUDE_DIR}"
+    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/src/config"
 )
 
-# Link LAME if found (optional for WAV support)
-if(LAME_LIBRARY)
-    target_link_libraries(romans_voice_input ${LAME_LIBRARY})
+target_link_libraries(romans_voice_input PRIVATE
+    Qt${QT_VERSION_MAJOR}::Core
+    Qt${QT_VERSION_MAJOR}::Gui
+    Qt${QT_VERSION_MAJOR}::Widgets
+    Qt${QT_VERSION_MAJOR}::Network
+    Qt${QT_VERSION_MAJOR}::Concurrent
+    "${PORTAUDIO_LIBRARY}"
+)
+
+if(LAME_INCLUDE_DIR AND LAME_LIBRARY)
+    target_include_directories(romans_voice_input PRIVATE "${LAME_INCLUDE_DIR}")
+    target_compile_definitions(romans_voice_input PRIVATE HAVE_LAME=1)
+    target_link_libraries(romans_voice_input PRIVATE "${LAME_LIBRARY}")
+    message(STATUS "LAME found: ${LAME_INCLUDE_DIR}, ${LAME_LIBRARY}")
+else()
+    message(WARNING "LAME not found - MP3 conversion will be disabled and WAV uploads will be used instead")
 endif()
 
-# macOS bundle configuration
-set_target_properties(romans_voice_input PROPERTIES
-    MACOSX_BUNDLE TRUE
-    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/mac/Info.plist"
-)
+if(APPLE)
+    set_target_properties(romans_voice_input PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/mac/Info.plist"
+    )
 
-# Link macOS frameworks for clipboard, accessibility, and hotkeys
-target_link_libraries(romans_voice_input
-    "-framework CoreGraphics"
-    "-framework ApplicationServices"
-    "-framework Carbon"
-)
+    target_link_libraries(romans_voice_input PRIVATE
+        "-framework CoreGraphics"
+        "-framework ApplicationServices"
+        "-framework Carbon"
+    )
+endif()
