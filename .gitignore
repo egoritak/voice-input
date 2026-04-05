@@ -1,17 +1,3 @@
-# Default .gitignore content
-# idea
-.idea
-.ccls-cache
-
-# build
-[Bb]uild
-cmake-build-*/
-build_*/
-
-# tmp files
-*~
-
-# vim
-[._]*.sw[a-p]
-tags
-
+.venv/
+__pycache__/
+*.pyc
