@@ -1,2 +1,0 @@
-[console_scripts]
-voice-paste = voice_paste.app:main
