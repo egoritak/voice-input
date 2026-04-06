@@ -1,87 +1,72 @@
-# Voice Paste
+# voice-input
 
-Press a shortcut, speak, press the shortcut again, and the transcript is:
+`voice-input-daemon` is a Linux background application written in C++ that:
 
-- sent to OpenAI speech-to-text
-- copied to the clipboard
-- pasted into the currently focused app when a paste backend is available
+1. Waits for a global hotkey.
+2. Starts recording microphone audio when the hotkey is pressed.
+3. Stops recording on the next hotkey press.
+4. Sends the audio to the OpenAI Transcription API.
+5. Copies the transcript to the clipboard and pastes it into the currently focused app.
 
-This project is built for Ubuntu GNOME and uses a GNOME custom shortcut instead of an app-level hotkey listener, which is more reliable on Wayland.
-
-## What it does
-
-The default flow is a toggle:
-
-1. Press `Ctrl+Shift+]` once to start recording.
-2. Speak.
-3. Press `Ctrl+Shift+]` again to stop recording, transcribe, copy, and paste.
-
-The transcription model defaults to `whisper-1`. You can switch to another supported OpenAI transcription model with `OPENAI_TRANSCRIBE_MODEL`.
+The default hotkey is `Ctrl+Shift+]`, and it is configurable in [`config/voice_input.conf`](/home/egor/projects/voice-input/config/voice_input.conf).
 
 ## Requirements
 
-- Ubuntu GNOME
-- `python3`
-- `arecord`
-- one clipboard tool: `wl-copy`, `xclip`, or `xsel`
-- `OPENAI_API_KEY`
+- Linux with readable `/dev/input/event*` devices and writable `/dev/uinput`
+- PortAudio runtime and headers
+- `curl`
+- One clipboard helper: `xclip` for X11 sessions, or `wl-copy` from `wl-clipboard` for Wayland sessions
+- `OPENAI_API_KEY` exported in the environment, or `api_key_file` configured
 
-Optional:
-
-- `xdotool` for a stronger paste backend on X11/XWayland
-
-## Setup
+## Build
 
 ```bash
-cd /home/egor/projects/voice-input
-./scripts/setup.sh
-sed -i "s/^OPENAI_API_KEY=.*/OPENAI_API_KEY=your_key_here/" ~/.config/voice-paste/env
-.venv/bin/voice-paste doctor
+make
+```
+
+If you prefer CMake and have it installed:
+
+```bash
+cmake -S . -B build
+cmake --build build -j
+```
+
+## Run
+
+```bash
+export OPENAI_API_KEY=your_key_here
+./voice-input-daemon --config ./config/voice_input.conf
+```
+
+Run it in the background with:
+
+```bash
+./voice-input-daemon --config ./config/voice_input.conf &
+```
+
+## Configuration
+
+Edit [`config/voice_input.conf`](/home/egor/projects/voice-input/config/voice_input.conf):
+
+- `hotkey`: the record toggle hotkey. Example: `CTRL+SHIFT+]`, `ALT+SPACE`
+- `paste_shortcut`: what the app synthesizes after it updates the clipboard
+- `clipboard_backend`: `auto`, `xclip`, or `wl-copy`
+- `openai_model`: defaults to `gpt-4o-mini-transcribe`
+- `api_key`, `api_key_env`, or `api_key_file`: how the app loads the OpenAI API key
+
+## systemd user service
+
+An installer script is included:
+
+```bash
 ./scripts/install-systemd-user.sh
 ```
 
-After that, `Ctrl+Shift+]` will run `scripts/voice-paste-trigger`, and the GNOME shortcut will be re-applied automatically on login by a `systemd --user` service.
-
-## Commands
-
-Start or stop the recording flow manually:
-
-```bash
-.venv/bin/voice-paste trigger
-```
-
-Install or update the GNOME shortcut:
-
-```bash
-.venv/bin/voice-paste install-gnome-shortcut
-```
-
-Install and enable the persistent user service:
-
-```bash
-./scripts/install-systemd-user.sh
-```
-
-Use a different keybinding:
-
-```bash
-.venv/bin/voice-paste install-gnome-shortcut --binding '<Primary><Alt>v'
-```
-
-## Environment
-
-```bash
-OPENAI_API_KEY=...
-export OPENAI_TRANSCRIBE_MODEL=whisper-1
-export OPENAI_TRANSCRIBE_LANGUAGE=en
-export OPENAI_TRANSCRIBE_PROMPT='punctuate naturally'
-export VOICE_PASTE_MAX_SECONDS=90
-```
-
-The runtime reads these from `~/.config/voice-paste/env`.
+It writes a user service that points to the binary in this repo, reloads the user manager, and starts the daemon.
 
 ## Notes
 
-- On Wayland, auto-paste depends on what input-injection path the desktop allows. The tool always copies to the clipboard first, so even when auto-paste is blocked the transcript is preserved.
-- The current implementation normalizes line breaks into a single line because the target is usually a text field or chat input.
-- The `systemd --user` unit does not keep a daemon running. It restores the shortcut automatically for each graphical session, which is the reliable model on GNOME Wayland.
+- The app uses the official OpenAI transcription endpoint at `POST /v1/audio/transcriptions`.
+- The default model is `gpt-4o-mini-transcribe`, which OpenAI currently documents as a speech-to-text model available on the transcription endpoint:
+  https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe
+  https://developers.openai.com/api/reference/overview

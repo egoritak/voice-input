@@ -1,21 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UNIT_SRC="$ROOT_DIR/systemd/voice-paste-session.service"
-UNIT_DIR="${HOME}/.config/systemd/user"
-UNIT_DST="$UNIT_DIR/voice-paste-session.service"
-CONFIG_DIR="${HOME}/.config/voice-paste"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+service_dir="${HOME}/.config/systemd/user"
+service_path="${service_dir}/voice-input.service"
 
-mkdir -p "$UNIT_DIR" "$CONFIG_DIR"
-install -m 0644 "$UNIT_SRC" "$UNIT_DST"
-
-if [[ ! -f "$CONFIG_DIR/env" ]]; then
-  cp "$ROOT_DIR/config/env.example" "$CONFIG_DIR/env"
+if [[ ! -x "${repo_root}/voice-input-daemon" ]]; then
+  make -C "${repo_root}"
 fi
 
-systemctl --user daemon-reload
-systemctl --user enable --now voice-paste-session.service
+mkdir -p "${service_dir}"
 
-echo "Installed and enabled voice-paste-session.service"
-echo "Edit ${CONFIG_DIR}/env to set OPENAI_API_KEY before using the shortcut."
+cat >"${service_path}" <<EOF
+[Unit]
+Description=Voice input hotkey daemon
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=${repo_root}
+ExecStart=${repo_root}/voice-input-daemon --config ${repo_root}/config/voice_input.conf
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS OPENAI_API_KEY PATH || true
+systemctl --user daemon-reload
+systemctl --user enable --now voice-input.service
+
+echo "Installed and started user service: ${service_path}"

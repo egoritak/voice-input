@@ -1,1 +1,0 @@
-"""Voice paste package."""
