@@ -1,41 +1,29 @@
-# voice-input
+# 🎙️ voice-input
 
-`voice-input-daemon` is a Linux background application written in C++ that:
+Linux hotkey daemon for push-to-talk transcription.
 
-1. Waits for a global hotkey.
-2. Starts recording microphone audio when the hotkey is pressed.
-3. Shows a centered live waveform overlay while recording is active.
-4. Stops recording on the next hotkey press.
-5. Sends the audio to the OpenAI Transcription API.
-6. Copies the transcript to the clipboard and pastes it into the currently focused app.
+Press the hotkey, speak, press it again, and the app:
 
-The default hotkey is `Ctrl+Shift+]`, and it is configurable in [`config/voice_input.conf`](/home/egor/projects/voice-input/config/voice_input.conf).
+- records microphone audio
+- sends it to the OpenAI transcription API
+- copies the transcript to the clipboard
+- pastes it into the focused app
+- shows a small waveform overlay while recording
 
-## Requirements
+## ✅ Requirements
 
-- Linux with readable `/dev/input/event*` devices and writable `/dev/uinput`
-- PortAudio runtime and headers
+- Linux
+- readable `/dev/input/event*`
+- writable `/dev/uinput`
+- PortAudio dev package
 - `curl`
-- One clipboard helper: `xclip` for X11 sessions, or `wl-copy` from `wl-clipboard` for Wayland sessions
-- A file containing only the raw OpenAI API key, referenced by `api_key_file`
-- For the waveform overlay: an available X11 display, including XWayland sessions where `DISPLAY` is set
+- clipboard tool:
+  `xclip` for X11, or `wl-copy` for Wayland
+- X11 display for the waveform overlay (`DISPLAY` must exist)
 
-## Build
+## 🔐 API key
 
-```bash
-make
-```
-
-If you prefer CMake and have it installed:
-
-```bash
-cmake -S . -B build
-cmake --build build -j
-```
-
-## Run
-
-Create an API key file first:
+Create a file with only the raw OpenAI API key:
 
 ```bash
 mkdir -p ~/.config/voice-input
@@ -43,41 +31,72 @@ printf '%s\n' 'your_key_here' > ~/.config/voice-input/openai_api_key
 chmod 600 ~/.config/voice-input/openai_api_key
 ```
 
-Then run:
+Default config expects:
+
+```text
+~/.config/voice-input/openai_api_key
+```
+
+## 🛠️ Build
+
+```bash
+make
+```
+
+Output binary:
+
+```text
+./voice-input-daemon
+```
+
+## ▶️ Run
 
 ```bash
 ./voice-input-daemon --config ./config/voice_input.conf
 ```
 
-Run it in the background with:
+Run in background:
 
 ```bash
 ./voice-input-daemon --config ./config/voice_input.conf &
 ```
 
-## Configuration
+## ⚙️ Config
 
-Edit [`config/voice_input.conf`](/home/egor/projects/voice-input/config/voice_input.conf):
+Default config file: [`config/voice_input.conf`](/home/egor/projects/voice-input/config/voice_input.conf)
 
-- `hotkey`: the record toggle hotkey. Example: `CTRL+SHIFT+]`, `ALT+SPACE`
-- `paste_shortcut`: what the app synthesizes after it updates the clipboard
-- `clipboard_backend`: `auto`, `xclip`, or `wl-copy`
-- `openai_model`: defaults to `gpt-4o-mini-transcribe`
-- `api_key_file`: path to a file that contains only the raw OpenAI API key
+Useful defaults:
 
-## systemd user service
+- `hotkey = CTRL+SHIFT+]`
+- `paste_shortcut = CTRL+V`
+- `clipboard_backend = auto`
+- `auto_paste = true`
+- `openai_model = gpt-4o-mini-transcribe`
+- `sample_rate_hz = 16000`
+- `channel_count = 1`
 
-An installer script is included:
+You can also set:
+
+- `api_key_file`
+- `language`
+- `temp_directory`
+
+## 🔁 systemd user service
+
+Install and start the user service:
 
 ```bash
 ./scripts/install-systemd-user.sh
 ```
 
-It writes a user service that points to the binary in this repo, reloads the user manager, and starts the daemon.
+This creates:
 
-## Notes
+```text
+~/.config/systemd/user/voice-input.service
+```
 
-- The app uses the official OpenAI transcription endpoint at `POST /v1/audio/transcriptions`.
-- The default model is `gpt-4o-mini-transcribe`, which OpenAI currently documents as a speech-to-text model available on the transcription endpoint:
-  https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe
-  https://developers.openai.com/api/reference/overview
+The service runs:
+
+```text
+voice-input-daemon --config <repo>/config/voice_input.conf
+```
