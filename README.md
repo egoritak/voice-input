@@ -17,7 +17,7 @@ The default hotkey is `Ctrl+Shift+]`, and it is configurable in [`config/voice_i
 - PortAudio runtime and headers
 - `curl`
 - One clipboard helper: `xclip` for X11 sessions, or `wl-copy` from `wl-clipboard` for Wayland sessions
-- `OPENAI_API_KEY` exported in the environment, or `api_key_file` configured
+- A file containing only the raw OpenAI API key, referenced by `api_key_file`
 - For the waveform overlay: an available X11 display, including XWayland sessions where `DISPLAY` is set
 
 ## Build
@@ -35,8 +35,17 @@ cmake --build build -j
 
 ## Run
 
+Create an API key file first:
+
 ```bash
-export OPENAI_API_KEY=your_key_here
+mkdir -p ~/.config/voice-input
+printf '%s\n' 'your_key_here' > ~/.config/voice-input/openai_api_key
+chmod 600 ~/.config/voice-input/openai_api_key
+```
+
+Then run:
+
+```bash
 ./voice-input-daemon --config ./config/voice_input.conf
 ```
 
@@ -54,7 +63,7 @@ Edit [`config/voice_input.conf`](/home/egor/projects/voice-input/config/voice_in
 - `paste_shortcut`: what the app synthesizes after it updates the clipboard
 - `clipboard_backend`: `auto`, `xclip`, or `wl-copy`
 - `openai_model`: defaults to `gpt-4o-mini-transcribe`
-- `api_key`, `api_key_env`, or `api_key_file`: how the app loads the OpenAI API key
+- `api_key_file`: path to a file that contains only the raw OpenAI API key
 
 ## systemd user service
 

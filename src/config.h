@@ -19,10 +19,7 @@ struct KeyCombo {
 
 struct AppConfig {
     std::filesystem::path config_path;
-    std::string openai_api_url = "https://api.openai.com/v1/audio/transcriptions";
     std::string openai_model = "gpt-4o-mini-transcribe";
-    std::string api_key;
-    std::string api_key_env = "OPENAI_API_KEY";
     std::filesystem::path api_key_file;
     std::string language;
     std::string clipboard_backend = "auto";

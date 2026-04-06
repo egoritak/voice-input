@@ -27,7 +27,7 @@ RestartSec=2
 WantedBy=default.target
 EOF
 
-systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS OPENAI_API_KEY PATH || true
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS PATH || true
 systemctl --user daemon-reload
 systemctl --user enable --now voice-input.service
 

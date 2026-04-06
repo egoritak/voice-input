@@ -256,14 +256,8 @@ AppConfig loadConfig(const std::filesystem::path& path) {
         const auto key = trim(line.substr(0, separator));
         const auto value = trim(line.substr(separator + 1));
 
-        if (key == "openai_api_url") {
-            config.openai_api_url = value;
-        } else if (key == "openai_model") {
+        if (key == "openai_model") {
             config.openai_model = value;
-        } else if (key == "api_key") {
-            config.api_key = value;
-        } else if (key == "api_key_env") {
-            config.api_key_env = value;
         } else if (key == "api_key_file") {
             config.api_key_file = expandHome(value);
         } else if (key == "language") {
@@ -291,6 +285,9 @@ AppConfig loadConfig(const std::filesystem::path& path) {
 
     if (config.sample_rate_hz <= 0 || config.channel_count <= 0 || config.frames_per_buffer <= 0) {
         throw std::runtime_error("Audio settings must be positive integers");
+    }
+    if (config.api_key_file.empty()) {
+        throw std::runtime_error("api_key_file must be set to a file containing the OpenAI API key");
     }
     return config;
 }

@@ -10,6 +10,8 @@
 
 namespace {
 
+constexpr const char* kOpenAiTranscriptionsUrl = "https://api.openai.com/v1/audio/transcriptions";
+
 std::string trim(std::string value) {
     const auto begin = value.find_first_not_of(" \t\r\n");
     if (begin == std::string::npos) {
@@ -36,7 +38,7 @@ std::string OpenAiTranscriber::transcribe(const std::filesystem::path& audio_pat
         "--silent",
         "--show-error",
         "--fail-with-body",
-        config_.openai_api_url,
+        kOpenAiTranscriptionsUrl,
         "-H",
         "Authorization: Bearer " + resolveApiKey(),
         "-F",
@@ -65,10 +67,6 @@ std::string OpenAiTranscriber::transcribe(const std::filesystem::path& audio_pat
 }
 
 std::string OpenAiTranscriber::resolveApiKey() const {
-    if (!config_.api_key.empty()) {
-        return config_.api_key;
-    }
-
     if (!config_.api_key_file.empty()) {
         std::ifstream input(config_.api_key_file);
         if (!input) {
@@ -83,13 +81,5 @@ std::string OpenAiTranscriber::resolveApiKey() const {
         return key;
     }
 
-    if (config_.api_key_env.rfind("sk-", 0) == 0) {
-        return config_.api_key_env;
-    }
-
-    const char* key = std::getenv(config_.api_key_env.c_str());
-    if (!key || std::string(key).empty()) {
-        throw std::runtime_error("Environment variable " + config_.api_key_env + " is not set");
-    }
-    return key;
+    throw std::runtime_error("api_key_file must point to a file containing the OpenAI API key");
 }
