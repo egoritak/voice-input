@@ -23,6 +23,12 @@ using Window = XID;
 using Drawable = XID;
 using Atom = unsigned long;
 using Bool = int;
+struct XRectangle {
+    short x;
+    short y;
+    unsigned short width;
+    unsigned short height;
+};
 
 Display* XOpenDisplay(const char* display_name);
 int XCloseDisplay(Display* display);
@@ -46,9 +52,7 @@ int XFreeGC(Display* display, GC gc);
 int XMapRaised(Display* display, Window window);
 int XDestroyWindow(Display* display, Window window);
 int XSetForeground(Display* display, GC gc, unsigned long foreground);
-int XSetLineAttributes(Display* display, GC gc, unsigned int line_width, int line_style, int cap_style, int join_style);
 int XFillRectangle(Display* display, Drawable drawable, GC gc, int x, int y, unsigned int width, unsigned int height);
-int XDrawLine(Display* display, Drawable drawable, GC gc, int x1, int y1, int x2, int y2);
 int XFlush(Display* display);
 Atom XInternAtom(Display* display, const char* atom_name, Bool only_if_exists);
 int XChangeProperty(
@@ -60,14 +64,25 @@ int XChangeProperty(
     int mode,
     const unsigned char* data,
     int nelements);
+void XShapeCombineRectangles(
+    Display* display,
+    Window dest,
+    int dest_kind,
+    int x_off,
+    int y_off,
+    XRectangle* rectangles,
+    int n_rectangles,
+    int op,
+    int ordering);
 }
 
 constexpr int kFalse = 0;
 constexpr int kPropModeReplace = 0;
 constexpr Atom kXAAtom = 4;
-constexpr int kLineSolid = 0;
-constexpr int kCapRound = 2;
-constexpr int kJoinRound = 1;
+constexpr int kShapeBounding = 0;
+constexpr int kShapeSet = 0;
+constexpr int kShapeInput = 2;
+constexpr int kRectanglesUnsorted = 0;
 
 struct MotifWmHints {
     unsigned long flags;
@@ -153,6 +168,7 @@ public:
             std::lock_guard lock(state_mutex_);
             pending_level_ = 0.0f;
             bars_.assign(kBarCount, 0.0f);
+            phase_ = 0.0f;
         }
 
         render_thread_ = std::thread(&Impl::renderLoop, this);
@@ -210,9 +226,9 @@ private:
             0x000000);
 
         setAtoms(display, window);
+        XShapeCombineRectangles(display, window, kShapeInput, 0, 0, nullptr, 0, kShapeSet, kRectanglesUnsorted);
 
         GC gc = XCreateGC(display, window, 0, nullptr);
-        XSetLineAttributes(display, gc, 2, kLineSolid, kCapRound, kJoinRound);
         XMapRaised(display, window);
         XFlush(display);
 
@@ -231,9 +247,10 @@ private:
                 bars_.erase(bars_.begin());
                 bars_.push_back(decay_level);
                 bars_copy = bars_;
+                phase_ += 0.28f;
             }
 
-            draw(display, window, gc, width, height, bars_copy);
+            draw(display, window, gc, width, height, bars_copy, phase_);
             next_frame += std::chrono::milliseconds(16);
             std::this_thread::sleep_until(next_frame);
         }
@@ -249,30 +266,59 @@ private:
         GC gc,
         int width,
         int height,
-        const std::vector<float>& bars) {
-        XSetForeground(display, gc, 0x000000);
-        XFillRectangle(display, window, gc, 0, 0, static_cast<unsigned int>(width), static_cast<unsigned int>(height));
-
+        const std::vector<float>& bars,
+        float phase) {
         const int baseline = height / 2;
         const int padding = 10;
         const int usable_width = std::max(1, width - padding * 2);
-        const float amplitude = static_cast<float>(height) * 0.42f;
+        const float amplitude = static_cast<float>(height) * 0.34f;
+        constexpr int thickness = 2;
 
-        XSetForeground(display, gc, 0x10352b);
-        XDrawLine(display, window, gc, padding, baseline, width - padding, baseline);
+        auto point_for_index = [&](const std::size_t i) {
+            const int x = padding + static_cast<int>((usable_width * static_cast<int>(i)) / static_cast<int>(bars.size() - 1));
+            const float envelope = bars[i] * amplitude;
+            const float wave = std::sin(phase + static_cast<float>(i) * 0.32f);
+            const int y = baseline + static_cast<int>(wave * envelope);
+            return std::pair<int, int>{x, y};
+        };
 
-        XSetForeground(display, gc, 0x21f2a7);
+        std::vector<XRectangle> rects;
+        rects.reserve(static_cast<std::size_t>(usable_width * 2));
+
         for (std::size_t i = 1; i < bars.size(); ++i) {
-            const int x1 = padding + static_cast<int>((usable_width * static_cast<int>(i - 1)) / static_cast<int>(bars.size() - 1));
-            const int x2 = padding + static_cast<int>((usable_width * static_cast<int>(i)) / static_cast<int>(bars.size() - 1));
+            const auto [x1, y1] = point_for_index(i - 1);
+            const auto [x2, y2] = point_for_index(i);
+            const int dx = x2 - x1;
+            const int dy = y2 - y1;
+            const int steps = std::max(1, std::max(std::abs(dx), std::abs(dy)));
 
-            const int delta1 = static_cast<int>(bars[i - 1] * amplitude);
-            const int delta2 = static_cast<int>(bars[i] * amplitude);
+            for (int step = 0; step <= steps; ++step) {
+                const float t = static_cast<float>(step) / static_cast<float>(steps);
+                const int x = x1 + static_cast<int>(dx * t);
+                const int y = y1 + static_cast<int>(dy * t);
 
-            XDrawLine(display, window, gc, x1, baseline - delta1, x2, baseline - delta2);
-            XDrawLine(display, window, gc, x1, baseline + delta1, x2, baseline + delta2);
+                XRectangle rect{};
+                rect.x = static_cast<short>(std::clamp(x, 0, std::max(0, width - thickness)));
+                rect.y = static_cast<short>(std::clamp(y - thickness / 2, 0, std::max(0, height - thickness)));
+                rect.width = static_cast<unsigned short>(thickness);
+                rect.height = static_cast<unsigned short>(thickness);
+                rects.push_back(rect);
+            }
         }
 
+        XShapeCombineRectangles(
+            display,
+            window,
+            kShapeBounding,
+            0,
+            0,
+            rects.empty() ? nullptr : rects.data(),
+            static_cast<int>(rects.size()),
+            kShapeSet,
+            kRectanglesUnsorted);
+
+        XSetForeground(display, gc, 0x4b4b4b);
+        XFillRectangle(display, window, gc, 0, 0, static_cast<unsigned int>(width), static_cast<unsigned int>(height));
         XFlush(display);
     }
 
@@ -283,6 +329,7 @@ private:
     std::mutex state_mutex_;
     std::vector<float> bars_;
     float pending_level_ = 0.0f;
+    float phase_ = 0.0f;
 };
 
 RecordingVisualizer::RecordingVisualizer()

@@ -26,11 +26,18 @@ find_library(
     PATHS /lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu
     REQUIRED
 )
+find_library(
+    XEXT_LIB
+    NAMES Xext libXext.so.6
+    PATHS /lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu
+    REQUIRED
+)
 
 target_link_libraries(voice-input-daemon
     PRIVATE
         ${PORTAUDIO_LIB}
         ${X11_LIB}
+        ${XEXT_LIB}
         pthread
 )
 
