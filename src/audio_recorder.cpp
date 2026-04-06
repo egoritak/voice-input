@@ -21,10 +21,15 @@ void checkPortAudio(const PaError error, const std::string& context) {
 
 }  // namespace
 
-AudioRecorder::AudioRecorder(const int sample_rate_hz, const int channel_count, const int frames_per_buffer)
+AudioRecorder::AudioRecorder(
+    const int sample_rate_hz,
+    const int channel_count,
+    const int frames_per_buffer,
+    std::function<void(float)> level_callback)
     : sample_rate_hz_(sample_rate_hz),
       channel_count_(channel_count),
-      frames_per_buffer_(frames_per_buffer) {
+      frames_per_buffer_(frames_per_buffer),
+      level_callback_(std::move(level_callback)) {
     checkPortAudio(Pa_Initialize(), "Pa_Initialize failed");
 }
 
@@ -115,8 +120,19 @@ int AudioRecorder::recordCallback(
     const std::size_t sample_count = static_cast<std::size_t>(frames_per_buffer) *
                                      static_cast<std::size_t>(recorder->channel_count_);
 
+    float peak = 0.0f;
+    for (std::size_t i = 0; i < sample_count; ++i) {
+        const float normalized = std::abs(static_cast<int>(samples[i])) / 32768.0f;
+        if (normalized > peak) {
+            peak = normalized;
+        }
+    }
+
     std::lock_guard lock(recorder->samples_mutex_);
     recorder->samples_.insert(recorder->samples_.end(), samples, samples + sample_count);
+    if (recorder->level_callback_) {
+        recorder->level_callback_(peak);
+    }
     return paContinue;
 }
 

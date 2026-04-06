@@ -1,6 +1,7 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++20 -Wall -Wextra -pedantic -Isrc
-LDLIBS ?= -lportaudio -lpthread
+X11_LIB ?= /lib/x86_64-linux-gnu/libX11.so.6
+LDLIBS ?= -lportaudio -lpthread $(X11_LIB)
 
 SOURCES := $(wildcard src/*.cpp)
 TARGET := voice-input-daemon

@@ -4,9 +4,10 @@
 
 1. Waits for a global hotkey.
 2. Starts recording microphone audio when the hotkey is pressed.
-3. Stops recording on the next hotkey press.
-4. Sends the audio to the OpenAI Transcription API.
-5. Copies the transcript to the clipboard and pastes it into the currently focused app.
+3. Shows a centered live waveform overlay while recording is active.
+4. Stops recording on the next hotkey press.
+5. Sends the audio to the OpenAI Transcription API.
+6. Copies the transcript to the clipboard and pastes it into the currently focused app.
 
 The default hotkey is `Ctrl+Shift+]`, and it is configurable in [`config/voice_input.conf`](/home/egor/projects/voice-input/config/voice_input.conf).
 
@@ -17,6 +18,7 @@ The default hotkey is `Ctrl+Shift+]`, and it is configurable in [`config/voice_i
 - `curl`
 - One clipboard helper: `xclip` for X11 sessions, or `wl-copy` from `wl-clipboard` for Wayland sessions
 - `OPENAI_API_KEY` exported in the environment, or `api_key_file` configured
+- For the waveform overlay: an available X11 display, including XWayland sessions where `DISPLAY` is set
 
 ## Build
 

@@ -2,6 +2,7 @@
 #include "clipboard_manager.h"
 #include "config.h"
 #include "linux_hotkey_listener.h"
+#include "recording_visualizer.h"
 #include "text_injector.h"
 #include "transcriber.h"
 
@@ -25,7 +26,13 @@ class VoiceInputApp {
 public:
     explicit VoiceInputApp(AppConfig config)
         : config_(std::move(config)),
-          recorder_(config_.sample_rate_hz, config_.channel_count, config_.frames_per_buffer),
+          recorder_(
+              config_.sample_rate_hz,
+              config_.channel_count,
+              config_.frames_per_buffer,
+              [this](float level) {
+                  visualizer_.submitLevel(level);
+              }),
           transcriber_(config_),
           clipboard_(config_.clipboard_backend),
           keyboard_() {
@@ -52,13 +59,20 @@ public:
             if (worker_.joinable()) {
                 worker_.join();
             }
-            recorder_.start();
-            state_ = State::Recording;
-            std::cout << "Recording started." << std::endl;
-            return;
+            visualizer_.start();
+            try {
+                recorder_.start();
+                state_ = State::Recording;
+                std::cout << "Recording started." << std::endl;
+                return;
+            } catch (...) {
+                visualizer_.stop();
+                throw;
+            }
         }
 
         const auto samples = recorder_.stop();
+        visualizer_.stop();
         state_ = State::Transcribing;
         std::cout << "Recording stopped. Uploading audio to OpenAI..." << std::endl;
         worker_ = std::thread(&VoiceInputApp::transcribeAndPaste, this, std::move(samples));
@@ -106,6 +120,7 @@ private:
     }
 
     AppConfig config_;
+    RecordingVisualizer visualizer_;
     AudioRecorder recorder_;
     OpenAiTranscriber transcriber_;
     ClipboardManager clipboard_;

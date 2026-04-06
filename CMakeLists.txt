@@ -12,6 +12,7 @@ add_executable(voice-input-daemon
     src/config.cpp
     src/linux_hotkey_listener.cpp
     src/process_utils.cpp
+    src/recording_visualizer.cpp
     src/text_injector.cpp
     src/transcriber.cpp
 )
@@ -19,10 +20,17 @@ add_executable(voice-input-daemon
 target_include_directories(voice-input-daemon PRIVATE src)
 
 find_library(PORTAUDIO_LIB portaudio REQUIRED)
+find_library(
+    X11_LIB
+    NAMES X11 libX11.so.6
+    PATHS /lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu
+    REQUIRED
+)
 
 target_link_libraries(voice-input-daemon
     PRIVATE
         ${PORTAUDIO_LIB}
+        ${X11_LIB}
         pthread
 )
 

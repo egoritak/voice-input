@@ -3,13 +3,18 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <portaudio.h>
 #include <vector>
 
 class AudioRecorder {
 public:
-    AudioRecorder(int sample_rate_hz, int channel_count, int frames_per_buffer);
+    AudioRecorder(
+        int sample_rate_hz,
+        int channel_count,
+        int frames_per_buffer,
+        std::function<void(float)> level_callback = {});
     ~AudioRecorder();
 
     void start();
@@ -31,6 +36,7 @@ private:
     int frames_per_buffer_;
     void* stream_ = nullptr;
     std::atomic<bool> recording_{false};
+    std::function<void(float)> level_callback_;
     std::mutex samples_mutex_;
     std::vector<int16_t> samples_;
 };
