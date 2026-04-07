@@ -2,6 +2,7 @@
 
 #include "config.h"
 
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <fcntl.h>
@@ -13,9 +14,14 @@
 
 namespace {
 
+std::runtime_error makeErrnoError(const std::string& label) {
+    const int saved_errno = errno;
+    return std::runtime_error(label + ": " + std::strerror(saved_errno));
+}
+
 void checkIoctl(const int result, const char* label) {
-    if (result != 0) {
-        throw std::runtime_error(std::string(label) + " failed");
+    if (result < 0) {
+        throw makeErrnoError(std::string(label) + " failed");
     }
 }
 
@@ -24,7 +30,7 @@ void checkIoctl(const int result, const char* label) {
 VirtualKeyboard::VirtualKeyboard() {
     fd_ = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd_ < 0) {
-        throw std::runtime_error("Failed to open /dev/uinput");
+        throw makeErrnoError("Failed to open /dev/uinput");
     }
 
     checkIoctl(ioctl(fd_, UI_SET_EVBIT, EV_KEY), "UI_SET_EVBIT(EV_KEY)");
@@ -79,7 +85,7 @@ void VirtualKeyboard::emit(const int type, const int code, const int value) {
     event.code = static_cast<__u16>(code);
     event.value = value;
     if (write(fd_, &event, sizeof(event)) != sizeof(event)) {
-        throw std::runtime_error("Failed to emit uinput event");
+        throw makeErrnoError("Failed to emit uinput event");
     }
 }
 

@@ -11,6 +11,7 @@
 #include <csignal>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -34,8 +35,7 @@ public:
                   visualizer_.submitLevel(level);
               }),
           transcriber_(config_),
-          clipboard_(config_.clipboard_backend),
-          keyboard_() {
+          clipboard_(config_.clipboard_backend) {
     }
 
     ~VoiceInputApp() {
@@ -102,9 +102,7 @@ private:
 
             std::cout << "Transcript copied to clipboard: " << transcript << std::endl;
             if (config_.auto_paste) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(120));
-                keyboard_.sendShortcut(config_.paste_shortcut);
-                std::cout << "Paste shortcut sent." << std::endl;
+                tryAutoPaste();
             }
         } catch (const std::exception& error) {
             std::cerr << "Transcription failed: " << error.what() << std::endl;
@@ -119,12 +117,32 @@ private:
         state_ = State::Idle;
     }
 
+    void tryAutoPaste() {
+        if (auto_paste_disabled_) {
+            return;
+        }
+
+        try {
+            if (!keyboard_) {
+                keyboard_ = std::make_unique<VirtualKeyboard>();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            keyboard_->sendShortcut(config_.paste_shortcut);
+            std::cout << "Paste shortcut sent." << std::endl;
+        } catch (const std::exception& error) {
+            auto_paste_disabled_ = true;
+            std::cerr << "Auto-paste disabled: " << error.what()
+                      << ". Transcript remains in the clipboard." << std::endl;
+        }
+    }
+
     AppConfig config_;
     RecordingVisualizer visualizer_;
     AudioRecorder recorder_;
     OpenAiTranscriber transcriber_;
     ClipboardManager clipboard_;
-    VirtualKeyboard keyboard_;
+    std::unique_ptr<VirtualKeyboard> keyboard_;
+    bool auto_paste_disabled_ = false;
     std::mutex state_mutex_;
     State state_ = State::Idle;
     std::thread worker_;
